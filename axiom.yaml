@@ -1,0 +1,146 @@
+name: christiangeorgelucas/promql-tools
+version: 0.1.0
+language: go
+description: >-
+  Deterministic, offline parsing, structural analysis, and inspection of
+  PromQL (Prometheus Query Language) query strings AND Prometheus rule files
+  (the YAML behind rule_files: — alerting + recording rule groups). Wraps
+  github.com/prometheus/prometheus/promql/parser, the actual parser
+  Prometheus itself ships, for a full typed AST, canonical pretty-printing,
+  and 1-based line/column parse errors; wraps go.yaml.in/yaml/v3 (safe
+  decoding, KnownFields validation, built-in anti-billion-laughs alias
+  guard) for rule-file YAML, re-validating every rule's expr through the
+  same PromQL parser. Query/rule text is always caller-supplied — no
+  Prometheus server access, no network, no wall-clock, no randomness. Every
+  input is capped at 256 KB and a rule file at 2000 total rules; malformed
+  input returns a structured error with position instead of crashing.
+author: Christian George Lucas
+license: MIT
+tags:
+    - promql
+    - prometheus
+    - observability
+    - sre
+    - alerting
+    - monitoring
+    - query-language
+    - yaml
+    - static-analysis
+nodes:
+    - name: ParseQuery
+      input: PromQLQuery
+      output: ParsedQuery
+      description: >-
+        Parses a PromQL query into its full structural analysis in one
+        call: validity, a canonical pretty-printed form, the inferred
+        result type, and every metric name, label matcher, function call,
+        aggregation, and range/subquery duration found in the expression.
+        On a syntax error, valid is false and error carries the message
+        plus a 1-based line/column.
+    - name: ValidateQuery
+      input: PromQLQuery
+      output: ValidationResult
+      description: >-
+        Reports only whether a PromQL query is syntactically well-formed,
+        with the parse error's 1-based line/column when it is not. Cheaper
+        than ParseQuery when the full AST breakdown isn't needed.
+    - name: ExtractMetricNames
+      input: PromQLQuery
+      output: MetricNames
+      description: >-
+        Returns every metric name referenced in a PromQL query — both
+        metric_name{...} selectors and an explicit {__name__="metric_name"}
+        matcher — deduplicated, in first-occurrence order.
+    - name: ExtractLabelMatchers
+      input: PromQLQuery
+      output: LabelMatchers
+      description: >-
+        Returns every label matcher used across every vector selector in a
+        PromQL query — label name, operator (=, !=, =~, !~), value, and the
+        metric name of the selector it came from.
+    - name: ExtractFunctions
+      input: PromQLQuery
+      output: FunctionCalls
+      description: >-
+        Returns every function call in a PromQL query (rate, sum,
+        histogram_quantile, etc.) with each call's argument count, in the
+        order they appear. Aggregations (sum, topk, ...) are a distinct
+        PromQL construct — see ExtractAggregations for those.
+    - name: ExtractAggregations
+      input: PromQLQuery
+      output: Aggregations
+      description: >-
+        Returns every aggregation expression in a PromQL query (sum, avg,
+        topk, count_values, ...) with its by/without grouping labels.
+        has_grouping distinguishes "no by/without clause at all" from an
+        explicit, empty by ().
+    - name: ExtractRanges
+      input: PromQLQuery
+      output: RangeDurations
+      description: >-
+        Returns every range-vector and subquery duration in a PromQL query
+        — the [5m] in rate(x[5m]), or the [30m:1m] range+step pair in a
+        subquery — as both canonical duration text and seconds.
+    - name: FormatQuery
+      input: PromQLQuery
+      output: FormattedQuery
+      description: >-
+        Pretty-prints a PromQL query into its canonical form (the
+        Prometheus parser's own Prettify) — stable whitespace and quoting,
+        semantically identical to the input.
+    - name: DetectResultType
+      input: PromQLQuery
+      output: ResultTypeInfo
+      description: >-
+        Infers a PromQL query's result type — instant vector, range
+        vector, scalar, or string — from its parsed AST.
+    - name: ParseRuleFile
+      input: RuleFile
+      output: ParsedRuleFile
+      description: >-
+        Parses a Prometheus rule file (the YAML behind rule_files: / a
+        PrometheusRule resource's spec.groups) into its groups and rules,
+        PromQL-validating every rule's expr. A document that fails to
+        decode at all is a fatal error; a document with a rule-level
+        problem (missing expr, bad duration, etc.) still returns every
+        group and rule, with each problem listed in rule_errors.
+    - name: ListAlertingRules
+      input: RuleFile
+      output: AlertingRules
+      description: >-
+        Returns every alerting rule (alert: set) across every group in a
+        rule file: alert name, expr, for-duration, keep_firing_for,
+        labels, and annotations, each tagged with its owning group.
+    - name: ListRecordingRules
+      input: RuleFile
+      output: RecordingRules
+      description: >-
+        Returns every recording rule (record: set) across every group in a
+        rule file: record name, expr, and labels, each tagged with its
+        owning group.
+    - name: ExtractRuleExpressions
+      input: RuleFile
+      output: RuleExpressions
+      description: >-
+        Returns every rule's PromQL expr, tagged with its owning group,
+        rule name, and alerting/recording kind, plus whether that
+        expression itself parses — so each one can be fed independently
+        into ParseQuery/ExtractMetricNames/etc. for per-expression
+        analysis.
+    - name: ExtractRuleFileInventory
+      input: RuleFile
+      output: RuleFileInventory
+      description: >-
+        Unions every metric name and label matcher referenced across every
+        rule's expr in a rule file, deduplicated and sorted, for a
+        dependency/coverage audit — e.g. which metrics an alert file
+        depends on.
+    - name: ValidateRuleFile
+      input: RuleFile
+      output: RuleFileValidation
+      description: >-
+        Checks a rule file's structure: the document decodes, every group
+        has a name (and no two share one), and every rule has exactly one
+        of alert/record, a valid expr, and (for alerting rules) valid
+        for/keep_firing_for durations and label names. Returns every
+        problem found, not just the first.

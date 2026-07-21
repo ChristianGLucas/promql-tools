@@ -1,0 +1,322 @@
+// This file defines the data contracts (messages) for your Axiom package.
+// Every node's --input and --output refers to a message defined here.
+//
+// Run `axiom create message <Name>` to scaffold a new message below.
+// Run `axiom generate` to compile these definitions into language bindings in gen/.
+//
+// DOCUMENTATION
+//   Comments written directly above a message or field declaration are extracted
+//   automatically at publish time and shown in the Axiom registry as documentation.
+//   Write your descriptions there — no separate doc files needed.
+//
+//   Leading comment  (no blank line before the declaration) → registry description ✓
+//   Detached comment (blank line before the declaration)    → ignored by registry  ✗
+//
+// This file is yours to edit. Axiom only appends new message blocks — it never
+// overwrites or removes content you have written.
+
+syntax = "proto3";
+
+package christiangeorgelucas.promql_tools;
+
+option go_package = ".;gen";
+
+// Data contracts for christiangeorgelucas/promql-tools.
+//
+// Deterministic, offline parsing, structural analysis, and inspection of
+// PromQL (Prometheus Query Language) query strings AND Prometheus rule
+// files (the YAML documents behind `rule_files:` — alerting + recording
+// rule groups). Every node is a pure, single-input -> single-output
+// transform: the query/rule-file text is always caller-supplied, there is
+// no Prometheus server access, no network call, no wall-clock read, and no
+// randomness anywhere in this package.
+//
+// PromQL parsing wraps github.com/prometheus/prometheus/promql/parser —
+// the actual parser Prometheus itself ships (the authoritative
+// implementation, not a port): it produces a fully typed AST, a canonical
+// pretty-printer, and 1-based line/column parse-error positions. Rule-file
+// YAML is decoded with go.yaml.in/yaml/v3 (the official continuation of
+// gopkg.in/yaml.v3) using KnownFields(true) — unknown top-level keys are
+// rejected rather than silently ignored — and every `expr:` found in a rule
+// file is itself re-parsed with the same PromQL parser, so rule-file
+// analysis and query analysis share one source of truth for "is this
+// expression valid."
+//
+// SECURITY / ROBUSTNESS. Every input string accepted by any node is capped
+// at 256 KB (262,144 bytes, checked on the raw input before parsing
+// begins) — comfortably larger than any real query or rule file, small
+// enough to bound parse cost. A YAML rule file is additionally capped at
+// 2000 total rules across all groups; a file over that bound is rejected
+// with a structured TOO_LARGE error rather than parsed. A malformed query
+// or rule file never crashes a node — it returns a structured ParseError
+// (with line/column when the underlying parser reports one) in the output
+// message instead.
+message ParseError {
+  // Human-readable detail naming what was rejected and why.
+  string message = 1;
+  // Stable machine-readable code: INVALID_SYNTAX (a query/YAML parse
+  // failure), TOO_LARGE (an input size/rule-count bound was exceeded), or
+  // INVALID_STRUCTURE (well-formed YAML that doesn't match the Prometheus
+  // rule-file schema, e.g. a rule with neither `alert` nor `record`).
+  string code = 2;
+  // 1-based line number of the failure, 0 if the underlying parser did not
+  // report a position (always 0 for TOO_LARGE).
+  int32 line = 3;
+  // 1-based column number of the failure, 0 if unknown.
+  int32 column = 4;
+}
+
+// ── PromQL query analysis ───────────────────────────────────────────────
+
+// A single PromQL query string to parse or analyze, e.g.
+// `sum(rate(http_requests_total{job="api",code=~"5.."}[5m])) by (job)`.
+message PromQLQuery {
+  string query = 1;
+}
+
+// The inferred type of a successfully-parsed PromQL expression.
+enum ResultType {
+  RESULT_TYPE_UNKNOWN = 0;
+  INSTANT_VECTOR = 1;
+  RANGE_VECTOR = 2;
+  SCALAR = 3;
+  STRING = 4;
+}
+
+// One label matcher, e.g. `code=~"5.."` inside a vector selector.
+message LabelMatcher {
+  string label = 1;
+  // One of "=", "!=", "=~", "!~".
+  string op = 2;
+  string value = 3;
+  // The metric name of the vector selector this matcher was written
+  // inside, if the selector names one literally (e.g. `up{job="x"}` ->
+  // "up"). Empty when the selector has no literal metric name (e.g.
+  // `{__name__=~"job:.*"}`) or the matcher is a standalone `__name__`
+  // matcher itself.
+  string metric_context = 4;
+}
+
+// One function call in a query, e.g. `rate(...)` or `histogram_quantile(...)`.
+message FunctionCall {
+  string name = 1;
+  int32 arg_count = 2;
+}
+
+// One aggregation expression, e.g. `sum by (job) (...)` or `topk(5, ...) without (pod)`.
+message Aggregation {
+  // The aggregation operator: sum, min, max, avg, group, stddev, stdvar,
+  // count, count_values, bottomk, topk, quantile, limitk, or limit_ratio.
+  string op = 1;
+  repeated string grouping_labels = 2;
+  // true for a `without (...)` clause, false for `by (...)` or no clause.
+  bool without = 3;
+  // Whether a by/without clause was present at all (grouping_labels can be
+  // legitimately empty for `by ()`, distinct from no clause at all).
+  bool has_grouping = 4;
+}
+
+// One range-vector or subquery duration, e.g. the `[5m]` in `rate(x[5m])`
+// or the `[30m:1m]` in a subquery.
+message RangeDuration {
+  // Canonical duration text, e.g. "5m", "1h30m".
+  string duration = 1;
+  double duration_seconds = 2;
+  bool is_subquery = 3;
+  // The subquery step text (e.g. "1m" in `x[30m:1m]`), empty for a plain
+  // range selector or a subquery using the default resolution.
+  string step = 4;
+}
+
+// Full structural analysis of one PromQL query.
+message ParsedQuery {
+  string query = 1;
+  bool valid = 2;
+  // Set iff !valid; every other field below is its zero value when invalid.
+  ParseError error = 3;
+  // Canonical pretty-printed form of the query (stable, reformatted
+  // whitespace/quoting — semantically identical to the input).
+  string formatted = 4;
+  ResultType result_type = 5;
+  repeated string metric_names = 6;
+  repeated LabelMatcher label_matchers = 7;
+  repeated FunctionCall functions = 8;
+  repeated Aggregation aggregations = 9;
+  repeated RangeDuration ranges = 10;
+}
+
+message ValidationResult {
+  bool valid = 1;
+  // Set iff !valid.
+  ParseError error = 2;
+}
+
+message MetricNames {
+  bool valid = 1;
+  ParseError error = 2;
+  repeated string names = 3;
+}
+
+message LabelMatchers {
+  bool valid = 1;
+  ParseError error = 2;
+  repeated LabelMatcher matchers = 3;
+}
+
+message FunctionCalls {
+  bool valid = 1;
+  ParseError error = 2;
+  repeated FunctionCall functions = 3;
+}
+
+message Aggregations {
+  bool valid = 1;
+  ParseError error = 2;
+  repeated Aggregation aggregations = 3;
+}
+
+message RangeDurations {
+  bool valid = 1;
+  ParseError error = 2;
+  repeated RangeDuration ranges = 3;
+}
+
+message FormattedQuery {
+  bool valid = 1;
+  ParseError error = 2;
+  // Canonical pretty-printed form; empty when !valid.
+  string formatted = 3;
+}
+
+message ResultTypeInfo {
+  bool valid = 1;
+  ParseError error = 2;
+  ResultType result_type = 3;
+  // Lowercase name of result_type ("instant_vector", "range_vector",
+  // "scalar", "string"), "" when !valid.
+  string type_string = 4;
+}
+
+// ── Prometheus rule file analysis ───────────────────────────────────────
+
+// The raw text of a Prometheus rule file — the YAML document format used
+// under `rule_files:` in a Prometheus config, or the `spec.groups` payload
+// of a PrometheusRule custom resource. Top-level shape:
+// `groups: [{name, interval?, rules: [{alert|record, expr, for?,
+// keep_firing_for?, labels?, annotations?}]}]`.
+message RuleFile {
+  string yaml = 1;
+}
+
+// One rule within a group — either an alerting rule (`alert:` set) or a
+// recording rule (`record:` set); Prometheus rule-file schema requires
+// exactly one of the two.
+message Rule {
+  // Set for alerting rules, "" for recording rules.
+  string alert = 1;
+  // Set for recording rules, "" for alerting rules.
+  string record = 2;
+  string expr = 3;
+  // The `for:` duration text (alerting only), "" if unset.
+  string for_duration = 4;
+  // The `keep_firing_for:` duration text (alerting only), "" if unset.
+  string keep_firing_for = 5;
+  map<string, string> labels = 6;
+  // Alerting only; empty for recording rules.
+  map<string, string> annotations = 7;
+  bool is_alerting = 8;
+}
+
+message RuleGroup {
+  string name = 1;
+  // The group's `interval:` text, "" if unset (Prometheus applies its own
+  // global default in that case).
+  string interval = 2;
+  repeated Rule rules = 3;
+}
+
+// Full structural parse of a rule file into its groups and rules. Every
+// rule's `expr` is itself PromQL-parsed; a rule with an invalid expression
+// is still returned (so the caller can see the whole file), but is also
+// reported in rule_errors.
+message ParsedRuleFile {
+  bool valid = 1;
+  // Set iff the file itself failed to parse as YAML or doesn't match the
+  // rule-file schema at all (missing `groups:`, wrong types, etc.).
+  ParseError error = 2;
+  repeated RuleGroup groups = 3;
+  // Non-fatal, per-rule problems found while the file overall parsed:
+  // an invalid `expr`, a rule missing both alert/record, or a duplicate
+  // group name. Empty when every rule is clean.
+  repeated ParseError rule_errors = 4;
+}
+
+message AlertingRule {
+  // The owning group's name.
+  string group = 1;
+  string alert = 2;
+  string expr = 3;
+  string for_duration = 4;
+  string keep_firing_for = 5;
+  map<string, string> labels = 6;
+  map<string, string> annotations = 7;
+}
+
+message AlertingRules {
+  bool valid = 1;
+  ParseError error = 2;
+  repeated AlertingRule rules = 3;
+}
+
+message RecordingRule {
+  // The owning group's name.
+  string group = 1;
+  string record = 2;
+  string expr = 3;
+  map<string, string> labels = 4;
+}
+
+message RecordingRules {
+  bool valid = 1;
+  ParseError error = 2;
+  repeated RecordingRule rules = 3;
+}
+
+// One rule's PromQL expression, extracted for independent per-expression
+// analysis (feed `expr` into ParseQuery/ExtractMetricNames/etc.).
+message RuleExpression {
+  string group = 1;
+  // The rule's alert or record name.
+  string rule_name = 2;
+  bool is_alerting = 3;
+  string expr = 4;
+  bool expr_valid = 5;
+  // Set iff !expr_valid.
+  ParseError expr_error = 6;
+}
+
+message RuleExpressions {
+  bool valid = 1;
+  ParseError error = 2;
+  repeated RuleExpression expressions = 3;
+}
+
+// Every metric name and label matcher referenced anywhere in a rule file's
+// expressions — the union across every rule's `expr`, deduplicated by
+// value — for a dependency/coverage audit (e.g. "which metrics does this
+// alert file depend on").
+message RuleFileInventory {
+  bool valid = 1;
+  ParseError error = 2;
+  repeated string metric_names = 3;
+  repeated LabelMatcher label_matchers = 4;
+}
+
+message RuleFileValidation {
+  bool valid = 1;
+  // Every structural problem found (YAML syntax, schema, and per-rule
+  // issues combined); empty iff valid.
+  repeated ParseError errors = 2;
+  int32 group_count = 3;
+  int32 rule_count = 4;
+}
