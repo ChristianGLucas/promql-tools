@@ -59,13 +59,11 @@ call, no wall-clock read, no randomness anywhere in this package.
 | `ExtractRuleFileInventory` | The union of every metric name and label matcher referenced anywhere in the file, deduplicated and sorted — a dependency/coverage audit |
 | `ValidateRuleFile` | Every structural problem in the file (bad group/rule shape, invalid durations, bad label names), not just the first |
 
-## Safety bounds
+## Error handling
 
-Every input is capped at 256 KB (checked before parsing begins — this also
-bounds AST/recursion depth for the pathological "many nested parens" case,
-verified against the real parser up to 130,000 levels of nesting with no
-crash). A rule file is additionally capped at 2000 total rules. Malformed
-input always returns a structured error (with position, where available) —
+Malformed input — an invalid PromQL query, unparseable rule-file YAML, or a
+rule file that doesn't match the Prometheus rule-file schema — always
+returns a structured error (with line/column position, where available),
 never a crash.
 
 ## License
