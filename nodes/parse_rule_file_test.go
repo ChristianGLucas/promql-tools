@@ -2,7 +2,6 @@ package nodes_test
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	gen "christiangeorgelucas/promql-tools/gen"
@@ -113,22 +112,5 @@ groups:
 	}
 	if len(got.Groups) != 1 || len(got.Groups[0].Rules) != 2 {
 		t.Fatalf("expected both rules still returned despite their problems, got %+v", got.Groups)
-	}
-}
-
-func TestParseRuleFile_OversizedInput(t *testing.T) {
-	ctx := context.Background()
-	ax := newTestContext(t)
-
-	huge := "groups: []\n# " + strings.Repeat("x", 300*1024)
-	got, err := nodes.ParseRuleFile(ctx, ax, &gen.RuleFile{Yaml: huge})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if got.Valid {
-		t.Fatal("expected valid=false for an oversized rule file")
-	}
-	if got.Error == nil || got.Error.Code != "TOO_LARGE" {
-		t.Errorf("Error = %+v, want Code=TOO_LARGE", got.Error)
 	}
 }

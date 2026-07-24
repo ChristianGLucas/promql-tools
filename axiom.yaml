@@ -1,5 +1,5 @@
 name: christiangeorgelucas/promql-tools
-version: 0.1.0
+version: 0.1.1
 language: go
 description: >-
   Deterministic, offline parsing, structural analysis, and inspection of
@@ -11,9 +11,9 @@ description: >-
   decoding, KnownFields validation, built-in anti-billion-laughs alias
   guard) for rule-file YAML, re-validating every rule's expr through the
   same PromQL parser. Query/rule text is always caller-supplied — no
-  Prometheus server access, no network, no wall-clock, no randomness. Every
-  input is capped at 256 KB and a rule file at 2000 total rules; malformed
-  input returns a structured error with position instead of crashing.
+  Prometheus server access, no network, no wall-clock, no randomness.
+  Malformed input returns a structured error with position instead of
+  crashing.
 author: Christian George Lucas
 license: MIT
 tags:

@@ -2,7 +2,6 @@ package nodes_test
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	gen "christiangeorgelucas/promql-tools/gen"
@@ -109,23 +108,5 @@ func TestParseQuery_SyntaxError(t *testing.T) {
 	if got.Formatted != "" || got.ResultType != gen.ResultType_RESULT_TYPE_UNKNOWN || len(got.MetricNames) != 0 {
 		t.Errorf("expected zero-value fields on an invalid parse, got Formatted=%q ResultType=%v MetricNames=%v",
 			got.Formatted, got.ResultType, got.MetricNames)
-	}
-}
-
-// TestParseQuery_OversizedInput exercises the 256 KB input bound: an
-// oversized query is rejected with TOO_LARGE, never handed to the parser.
-func TestParseQuery_OversizedInput(t *testing.T) {
-	ctx := context.Background()
-	ax := newTestContext(t)
-	huge := "up" + strings.Repeat(" ", 300*1024)
-	got, err := nodes.ParseQuery(ctx, ax, &gen.PromQLQuery{Query: huge})
-	if err != nil {
-		t.Fatalf("unexpected transport error: %v", err)
-	}
-	if got.Valid {
-		t.Fatal("expected valid=false for an oversized query")
-	}
-	if got.Error == nil || got.Error.Code != "TOO_LARGE" {
-		t.Errorf("Error = %+v, want Code=TOO_LARGE", got.Error)
 	}
 }

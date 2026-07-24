@@ -42,25 +42,19 @@ option go_package = ".;gen";
 // analysis and query analysis share one source of truth for "is this
 // expression valid."
 //
-// SECURITY / ROBUSTNESS. Every input string accepted by any node is capped
-// at 256 KB (262,144 bytes, checked on the raw input before parsing
-// begins) — comfortably larger than any real query or rule file, small
-// enough to bound parse cost. A YAML rule file is additionally capped at
-// 2000 total rules across all groups; a file over that bound is rejected
-// with a structured TOO_LARGE error rather than parsed. A malformed query
-// or rule file never crashes a node — it returns a structured ParseError
-// (with line/column when the underlying parser reports one) in the output
-// message instead.
+// A malformed query or rule file never crashes a node — it returns a
+// structured ParseError (with line/column when the underlying parser
+// reports one) in the output message instead.
 message ParseError {
   // Human-readable detail naming what was rejected and why.
   string message = 1;
   // Stable machine-readable code: INVALID_SYNTAX (a query/YAML parse
-  // failure), TOO_LARGE (an input size/rule-count bound was exceeded), or
-  // INVALID_STRUCTURE (well-formed YAML that doesn't match the Prometheus
-  // rule-file schema, e.g. a rule with neither `alert` nor `record`).
+  // failure), or INVALID_STRUCTURE (well-formed YAML that doesn't match the
+  // Prometheus rule-file schema, e.g. a rule with neither `alert` nor
+  // `record`).
   string code = 2;
   // 1-based line number of the failure, 0 if the underlying parser did not
-  // report a position (always 0 for TOO_LARGE).
+  // report a position.
   int32 line = 3;
   // 1-based column number of the failure, 0 if unknown.
   int32 column = 4;

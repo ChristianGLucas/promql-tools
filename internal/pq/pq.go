@@ -9,21 +9,12 @@ package pq
 
 import (
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/prometheus/common/model"
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/promql/parser"
 )
-
-// MaxInputBytes bounds every text input this package accepts (a raw PromQL
-// query string, or a raw rule-file YAML document), checked before parsing
-// begins. It is generous for any real query or rule file while keeping
-// parse cost (and, transitively, AST depth — the parser and our own
-// AST-walk are both driven directly by input length for the pathological
-// "many nested parens" case) bounded.
-const MaxInputBytes = 256 * 1024
 
 // ParseError is the internal, parser-agnostic error shape every node
 // converts into its gen.ParseError output field.
@@ -36,25 +27,8 @@ type ParseError struct {
 
 const (
 	CodeInvalidSyntax    = "INVALID_SYNTAX"
-	CodeTooLarge         = "TOO_LARGE"
 	CodeInvalidStructure = "INVALID_STRUCTURE"
 )
-
-// TooLarge builds the structured error for an oversized input.
-func TooLarge(what string) *ParseError {
-	return &ParseError{
-		Code:    CodeTooLarge,
-		Message: fmt.Sprintf("%s is %s; the limit is %d bytes", what, "too large", MaxInputBytes),
-	}
-}
-
-// CheckSize returns a TooLarge ParseError iff the input exceeds MaxInputBytes.
-func CheckSize(what string, input []byte) *ParseError {
-	if len(input) > MaxInputBytes {
-		return TooLarge(what)
-	}
-	return nil
-}
 
 // lineCol converts a zero-based byte offset within text into a 1-based
 // (line, column) pair, matching the convention used throughout Prometheus's
@@ -155,9 +129,6 @@ func resultTypeString(t parser.ValueType) string {
 // once to populate every field of Analysis. On a parse failure, only Valid
 // and Error are meaningful.
 func Analyze(query string) *Analysis {
-	if e := CheckSize("query", []byte(query)); e != nil {
-		return &Analysis{Valid: false, Error: e}
-	}
 	expr, err := parser.ParseExpr(query)
 	if err != nil {
 		return &Analysis{Valid: false, Error: errorFromParse(query, err)}
@@ -240,9 +211,6 @@ func Analyze(query string) *Analysis {
 // ValidateExpr parses query and reports only whether it is valid, cheaper
 // than Analyze when the caller does not need the full breakdown.
 func ValidateExpr(query string) (bool, *ParseError) {
-	if e := CheckSize("query", []byte(query)); e != nil {
-		return false, e
-	}
 	_, err := parser.ParseExpr(query)
 	if err != nil {
 		return false, errorFromParse(query, err)

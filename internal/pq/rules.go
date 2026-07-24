@@ -8,10 +8,6 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// MaxRuleCount bounds the total number of rules (summed across every group)
-// a rule file may contain before ParseRuleFile refuses to walk it further.
-const MaxRuleCount = 2000
-
 // recordNamePattern / labelNamePattern are Prometheus's classic (legacy)
 // metric/label name grammars. They are intentionally not exhaustive of every
 // UTF-8 naming-scheme nuance Prometheus itself now supports — this package
@@ -83,10 +79,6 @@ func structuralError(format string, args ...any) *ParseError {
 // structural problem — callers that need a hard pass/fail should check
 // Valid (decode-level) and len(RuleErrors) (rule-level) together.
 func ParseRuleFile(text string) *RuleFileResult {
-	if e := CheckSize("rule file", []byte(text)); e != nil {
-		return &RuleFileResult{Valid: false, Error: e}
-	}
-
 	dec := yaml.NewDecoder(strings.NewReader(text))
 	dec.KnownFields(true)
 	var doc yamlRuleFile
@@ -103,17 +95,6 @@ func ParseRuleFile(text string) *RuleFileResult {
 
 	if doc.Groups == nil {
 		return &RuleFileResult{Valid: false, Error: structuralError("rule file has no top-level 'groups' key")}
-	}
-
-	totalRules := 0
-	for _, g := range doc.Groups {
-		totalRules += len(g.Rules)
-	}
-	if totalRules > MaxRuleCount {
-		return &RuleFileResult{Valid: false, Error: &ParseError{
-			Code:    CodeTooLarge,
-			Message: fmt.Sprintf("rule file has %d rules; the limit is %d", totalRules, MaxRuleCount),
-		}}
 	}
 
 	result := &RuleFileResult{Valid: true}
